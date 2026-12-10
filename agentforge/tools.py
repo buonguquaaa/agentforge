@@ -28,7 +28,7 @@ from pathlib import Path
 
 ALLOWED_COMMANDS = {"python", "python3", "py", "pytest", "node", "ruff"}
 MAX_OUTPUT = 6000
-PLACEHOLDER_PATHS = {"relative/path.py", "path/to/file.py", "mypkg/utils.py"}
+PLACEHOLDER_PATHS = {"relative/path.py", "path/to/file.py", "mypkg/utils.py", "FILE_PATH", "the/real/path.py"}
 
 
 class WorkspaceError(Exception):
@@ -50,7 +50,8 @@ class Workspace:
         if not rel or rel.startswith(".."):
             raise WorkspaceError(f"invalid path: {rel!r}")
         if rel in PLACEHOLDER_PATHS:
-            raise WorkspaceError(f"{rel!r} is the example from the instructions; use the real path from the plan")
+            known = ", ".join(self.files()) or "(none yet: use the path named in your subtask)"
+            raise WorkspaceError(f"{rel!r} is a placeholder from the instructions. Use a real path; existing files: {known}")
         p = (self.root / rel).resolve()
         if p != self.root and self.root not in p.parents:
             raise WorkspaceError(f"path escapes workspace: {rel!r}")

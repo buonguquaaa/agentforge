@@ -67,6 +67,16 @@ def cmd_transcript(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_stats(a: argparse.Namespace) -> int:
+    board = Board(a.db)
+    ids = [a.task] if a.task else [t["id"] for t in board.tasks()]
+    for tid in ids:
+        for k, v in board.stats(tid).items():
+            print(f"{k:<18} {v}")
+        print()
+    return 0
+
+
 def cmd_ping(a: argparse.Namespace) -> int:
     team, _ = load_team(a.config)
     seen = set()
@@ -110,6 +120,11 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--db", required=True)
     t.add_argument("--task", type=int, required=True)
     t.set_defaults(fn=cmd_transcript)
+
+    st = sub.add_parser("stats", help="summarise a run: attempts, reviews, CI runs")
+    st.add_argument("--db", required=True)
+    st.add_argument("--task", type=int)
+    st.set_defaults(fn=cmd_stats)
 
     g = sub.add_parser("ping", help="check every configured model answers")
     g.add_argument("-c", "--config", default="team.toml")

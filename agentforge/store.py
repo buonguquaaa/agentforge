@@ -192,6 +192,31 @@ class Board:
             (task_id,),
         )
 
+    def stats(self, task_id: int) -> dict:
+        t = self.task(task_id)
+        msgs = self._rows(
+            "SELECT m.sender, m.kind, m.content FROM messages m JOIN threads th ON th.id=m.thread_id WHERE th.task_id=?",
+            (task_id,),
+        )
+        tests = [m for m in msgs if m["kind"] == "test"]
+        reviews = self.reviews(task_id)
+        subs = self.subtasks(task_id)
+        return {
+            "task": t["title"],
+            "status": t["status"],
+            "seconds": round((t["finished_at"] or time.time()) - t["created_at"], 1),
+            "subtasks": len(subs),
+            "subtasks_done": sum(s.status == "done" for s in subs),
+            "attempts": sum(s.attempts for s in subs),
+            "agent_turns": sum(m["kind"] in ("turn", "reply") for m in msgs),
+            "tool_calls": sum(m["kind"] == "observation" for m in msgs),
+            "ci_runs": len(tests),
+            "ci_failures": sum(m["content"].startswith("FAIL") for m in tests),
+            "reviews": len(reviews),
+            "changes_requested": sum(r["verdict"] == "REQUEST_CHANGES" for r in reviews),
+            "messages": len(msgs),
+        }
+
     # -- export --------------------------------------------------------------
     def snapshot(self, task_id: int) -> dict:
         return {

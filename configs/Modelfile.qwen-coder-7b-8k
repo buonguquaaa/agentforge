@@ -1,0 +1,4 @@
+# ollama create qwen-coder-7b-8k -f configs/Modelfile.qwen-coder-7b-8k
+FROM qwen2.5-coder:7b
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.1

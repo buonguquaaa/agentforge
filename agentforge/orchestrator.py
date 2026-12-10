@@ -208,11 +208,18 @@ class Orchestrator:
         ok, out = False, problem
         for rnd in range(1, (rounds or self.max_attempts) + 1):
             self.log(f"    fix round {rnd} -> coder")
-            files = "\n\n".join(f"--- {f} ---\n{self.ws.read(f)}" for f in self.ws.files() if f.endswith(".py"))
+            py = [f for f in self.ws.files() if f.endswith(".py")]
+            tests = [f for f in py if f.startswith("tests/") or f.rsplit("/", 1)[-1].startswith("test_")]
+            impl = [f for f in py if f not in tests]
+            files = "\n\n".join(f"--- {f} ---\n{self.ws.read(f)}" for f in py)
             prompt = (
                 f"TEAM TASK: {task['title']}\n{task['description']}\n\nCURRENT FILES:\n{files[:12000]}\n\n"
-                f"BUG REPORT:\n{out[-3000:]}\n\nFix the implementation so the tests pass. Only change tests if "
-                "a test is clearly wrong about the specification. Run pytest to confirm."
+                f"BUG REPORT:\n{out[-3000:]}\n\n"
+                f"Implementation files: {', '.join(impl) or '(none)'}. Test files: {', '.join(tests) or '(none)'}.\n"
+                "Fix the implementation so it matches the TEAM TASK specification and the tests pass: rewrite "
+                "the implementation file at its exact path above. If a test contradicts the specification "
+                "(e.g. calls a parameter the spec does not define), fix or delete that test instead. "
+                "Run python -m pytest -q to confirm."
             )
             coder.work(prompt, thread)
             ok, out = self._gate()

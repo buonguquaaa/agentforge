@@ -111,3 +111,13 @@ def test_planner_garbage_is_retried(tmp_path):
     task = board.create_task("t", "d")
     subs = orch.plan(task)
     assert [s.role for s in subs] == ["coder", "tester"]
+
+
+def test_stats_summary(tmp_path):
+    brain, _ = make_brain(review_first_rejects=True, coder_ships_bug_to_tester=False)
+    orch, board, _ = build(tmp_path, brain)
+    res = orch.run("mathx", "x")
+    st = board.stats(res.task_id)
+    assert st["status"] == "done" and st["subtasks_done"] == 2
+    assert st["changes_requested"] == 1 and st["reviews"] == 3
+    assert st["ci_runs"] >= 3 and st["tool_calls"] >= 3

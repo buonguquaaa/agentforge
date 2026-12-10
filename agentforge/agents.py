@@ -17,15 +17,15 @@ from .store import Board
 from .tools import Workspace, execute, parse_actions
 
 TOOL_GUIDE = """You work inside a shared project workspace. Act ONLY through these tags:
-<write_file path="mypkg/utils.py">
+<write_file path="FILE_PATH">
 full file content (no markdown fences)
 </write_file>
-<read_file path="mypkg/utils.py"/>
+<read_file path="FILE_PATH"/>
 <list_files/>
 <run>python -m pytest -q</run>
 <done>one-line summary of what you delivered</done>
 Rules: always write COMPLETE files, never diffs or placeholders. Use the real file paths from
-the plan (the example paths above are only examples). When a file already holds other functions,
+the plan or the workspace listing in place of FILE_PATH. When a file already holds other functions,
 rewrite it with ALL of them kept. The workspace root and src/ are on PYTHONPATH, so tests import
 modules by name (e.g. `from textkit import slugify` for textkit.py or src/textkit.py).
 Only python/pytest/node/ruff commands may be run. Finish with <done> once your part works."""
