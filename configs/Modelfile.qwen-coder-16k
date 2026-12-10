@@ -1,0 +1,4 @@
+# ollama create qwen-coder-16k -f configs/Modelfile.qwen-coder-16k
+FROM qwen2.5-coder:3b
+PARAMETER num_ctx 16384
+PARAMETER temperature 0.1

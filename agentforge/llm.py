@@ -115,6 +115,9 @@ class ScriptedClient:
         return self.script.pop(0)
 
 
+PASSTHROUGH = ("top_p", "frequency_penalty", "presence_penalty", "seed", "stop")
+
+
 def client_from_spec(spec: dict) -> LLMClient:
     """Build a client from a ``[models.<name>]`` table of ``team.toml``."""
     kind = spec.get("kind", "openai")
@@ -131,4 +134,5 @@ def client_from_spec(spec: dict) -> LLMClient:
         max_tokens=int(spec.get("max_tokens", 2048)),
         timeout=float(spec.get("timeout", 600)),
         name=spec.get("name", spec["model"]),
+        extra={k: spec[k] for k in PASSTHROUGH if k in spec},
     )

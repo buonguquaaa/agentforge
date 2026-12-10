@@ -28,6 +28,7 @@ from pathlib import Path
 
 ALLOWED_COMMANDS = {"python", "python3", "py", "pytest", "node", "ruff"}
 MAX_OUTPUT = 6000
+PLACEHOLDER_PATHS = {"relative/path.py", "path/to/file.py", "mypkg/utils.py"}
 
 
 class WorkspaceError(Exception):
@@ -48,6 +49,8 @@ class Workspace:
         rel = rel.strip().strip("\"'").replace("\\", "/").lstrip("/")
         if not rel or rel.startswith(".."):
             raise WorkspaceError(f"invalid path: {rel!r}")
+        if rel in PLACEHOLDER_PATHS:
+            raise WorkspaceError(f"{rel!r} is the example from the instructions; use the real path from the plan")
         p = (self.root / rel).resolve()
         if p != self.root and self.root not in p.parents:
             raise WorkspaceError(f"path escapes workspace: {rel!r}")
@@ -90,7 +93,8 @@ class Workspace:
             argv[0] = sys.executable
         elif exe == "pytest":
             argv = [sys.executable, "-m", "pytest", *argv[1:]]
-        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}
+        pypath = os.pathsep.join([str(self.root), str(self.root / "src"), os.environ.get("PYTHONPATH", "")])
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "PYTHONPATH": pypath}
         try:
             proc = subprocess.run(
                 argv, cwd=self.root, capture_output=True, text=True,
@@ -118,7 +122,9 @@ _READ_RE = re.compile(r"<read_file\s+path\s*=\s*[\"']?([^\"'>\s/]+(?:/[^\"'>\s/]
 _LIST_RE = re.compile(r"<list_files\s*/?>")
 _RUN_RE = re.compile(r"<run>(.*?)</run>", re.DOTALL)
 _DONE_RE = re.compile(r"<done>(.*?)</done>", re.DOTALL)
-_FENCE_RE = re.compile(r"```[\w+-]*\n#\s*file:\s*(\S+)\n(.*?)```", re.DOTALL)
+# ```python\n# file: pkg/m.py   or   ```python\n# pkg/m.py   or   // src/app.js
+_FENCE_RE = re.compile(
+    r"```[\w+-]*\n\s*(?:#|//)\s*(?:file(?:name)?\s*:\s*)?([\w./-]+\.[A-Za-z0-9]{1,5})\s*\n(.*?)```", re.DOTALL)
 _INNER_FENCE_RE = re.compile(r"^\s*```[\w+-]*\n(.*?)\n```\s*$", re.DOTALL)
 
 

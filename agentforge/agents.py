@@ -17,14 +17,17 @@ from .store import Board
 from .tools import Workspace, execute, parse_actions
 
 TOOL_GUIDE = """You work inside a shared project workspace. Act ONLY through these tags:
-<write_file path="relative/path.py">
+<write_file path="mypkg/utils.py">
 full file content (no markdown fences)
 </write_file>
-<read_file path="relative/path.py"/>
+<read_file path="mypkg/utils.py"/>
 <list_files/>
 <run>python -m pytest -q</run>
 <done>one-line summary of what you delivered</done>
-Rules: always write COMPLETE files, never diffs or placeholders. Paths are relative.
+Rules: always write COMPLETE files, never diffs or placeholders. Use the real file paths from
+the plan (the example paths above are only examples). When a file already holds other functions,
+rewrite it with ALL of them kept. The workspace root and src/ are on PYTHONPATH, so tests import
+modules by name (e.g. `from textkit import slugify` for textkit.py or src/textkit.py).
 Only python/pytest/node/ruff commands may be run. Finish with <done> once your part works."""
 
 ROLE_PROMPTS = {
@@ -36,6 +39,8 @@ Split the user's task into 2-6 small, ordered subtasks and assign each to exactl
 Reply with ONLY a JSON array, no prose, e.g.
 [{"title": "Implement parser", "role": "coder", "detail": "Create src/parser.py with parse(text) -> list ...", "files": ["src/parser.py"]}]
 Name exact file paths and function signatures in "detail" so teammates agree on interfaces.
+If the task names file paths, use EXACTLY those paths (do not move files into src/ or elsewhere).
+Prefer one coder subtask per module rather than one per function.
 Always include at least one "tester" subtask after the coder subtasks.""",
     "coder": """You are the Coder, a senior Python engineer. Implement exactly the subtask you are given,
 matching the file paths and function signatures in the plan. Prefer the standard library.
@@ -97,6 +102,20 @@ class Agent:
         self.board.post(thread_id, self.name, reply, kind="reply")
         return reply
 
+    def _permission_error(self, act) -> str | None:
+        """Role-based write permissions: testers write tests, writers write docs."""
+        if act.tool != "write_file":
+            return None
+        path = act.args["path"].replace("\\", "/").lstrip("/")
+        name = path.rsplit("/", 1)[-1]
+        if self.role == "tester" and not (path.startswith("tests/") or name.startswith("test_")
+                                          or name == "conftest.py"):
+            return ("denied: the tester may only write test files (tests/...). If the code is wrong, "
+                    "keep the failing test and describe the bug in <done>; the coder will fix it.")
+        if self.role == "writer" and not name.lower().endswith((".md", ".rst", ".txt")):
+            return "denied: the writer may only write documentation files (.md/.rst/.txt)."
+        return None
+
     def work(self, prompt: str, thread_id: int) -> TurnResult:
         """Tool loop: reply -> execute tags -> observe -> repeat."""
         messages = [
@@ -109,9 +128,17 @@ class Agent:
             messages.append({"role": "assistant", "content": reply})
             self.board.post(thread_id, self.name, reply, kind="turn")
             actions = parse_actions(reply)
+            if not actions and "<write_file" in reply and "</write_file>" not in reply:
+                nudge = ("Your reply was cut off before </write_file> (too long or repetitive), so NOTHING "
+                         "was saved. Write a shorter file: a few focused test cases per function, no "
+                         "repeated patterns, then close the tag.")
+                messages.append({"role": "user", "content": nudge})
+                self.board.post(thread_id, "orchestrator", nudge, kind="nudge", recipient=self.name)
+                continue
             if not actions:
-                nudge = ("No tool tags found. Use <write_file>, <run>, <read_file> etc., "
-                         "and finish with <done>summary</done>.")
+                nudge = ("No tool tags found, nothing was saved. Wrap each file in "
+                         '<write_file path="the/real/path.py"> ... </write_file>, run tests with '
+                         "<run>python -m pytest -q</run>, and finish with <done>summary</done>.")
                 messages.append({"role": "user", "content": nudge})
                 self.board.post(thread_id, "orchestrator", nudge, kind="nudge", recipient=self.name)
                 continue
@@ -121,7 +148,8 @@ class Agent:
                 if act.tool == "done":
                     done_summary = act.args["summary"]
                     continue
-                result = execute(self.ws, act)
+                denied = self._permission_error(act)
+                result = denied or execute(self.ws, act)
                 label = act.args.get("path") or act.args.get("command") or ""
                 observations.append(f"[{act.tool} {label}]\n{result}")
                 self.board.post(thread_id, "tool", f"{act.tool} {label}\n{result}", kind="observation")
@@ -163,7 +191,25 @@ def parse_plan(text: str) -> list[dict]:
         })
     if not plan:
         raise ValueError("plan is empty")
-    return plan
+    return merge_plan(plan)
+
+
+def merge_plan(plan: list[dict]) -> list[dict]:
+    """Merge adjacent subtasks of the same role that target the same files.
+
+    Small planners often emit one subtask per function ("add slugify", "add
+    word_count"...) that all rewrite the same module; merging them avoids
+    agents clobbering each other's work and saves review rounds.
+    """
+    merged: list[dict] = []
+    for item in plan:
+        prev = merged[-1] if merged else None
+        if prev and prev["role"] == item["role"] and item["files"] and set(item["files"]) == set(prev["files"]):
+            prev["title"] = f"{prev['title']} + {item['title']}"[:200]
+            prev["detail"] = f"{prev['detail']}\n{item['detail']}"
+        else:
+            merged.append(dict(item))
+    return merged
 
 
 _VERDICT_RE = re.compile(r"VERDICT\s*[:\-]?\s*\**\s*(APPROVE|REQUEST[_ ]CHANGES)", re.IGNORECASE)

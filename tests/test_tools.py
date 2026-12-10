@@ -79,3 +79,57 @@ def test_board_threads_and_transcript():
     b.add_review(s, "reviewer", "coder", "APPROVE", "nice")
     md = b.transcript_markdown(t)
     assert "hello" in md and "APPROVE" in md and "| 1 | do | coder | todo | 0 |" in md
+
+
+def test_placeholder_path_rejected(tmp_path):
+    ws = Workspace(tmp_path)
+    with pytest.raises(WorkspaceError):
+        ws.write("mypkg/utils.py", "x = 1")
+
+
+def test_src_layout_importable(tmp_path):
+    ws = Workspace(tmp_path)
+    ws.write("src/kit.py", "VALUE = 7")
+    code, out = ws.run('python -c "import kit; print(kit.VALUE)"')
+    assert code == 0 and "7" in out
+
+
+def test_fenced_block_with_bare_path_comment():
+    acts = parse_actions("```python\n# src/textkit.py\n\nimport os\n```")
+    assert acts[0].tool == "write_file" and acts[0].args["path"] == "src/textkit.py"
+    assert parse_actions("```python\n# just a comment\nx = 1\n```") == []
+
+
+def test_plan_merges_same_file_subtasks():
+    plan = parse_plan('[{"title":"slugify","role":"coder","files":["t.py"]},'
+                      '{"title":"count","role":"coder","files":["t.py"]},'
+                      '{"title":"tests","role":"tester","files":["tests/test_t.py"]}]')
+    assert [p["title"] for p in plan] == ["slugify + count", "tests"]
+
+
+def test_role_permissions(tmp_path):
+    from agentforge.agents import Agent
+    from agentforge.llm import ScriptedClient
+    from agentforge.tools import Action
+
+    ws, board = Workspace(tmp_path), Board()
+    tester = Agent("tester", "tester", ScriptedClient([]), board, ws)
+    writer = Agent("writer", "writer", ScriptedClient([]), board, ws)
+    assert tester._permission_error(Action("write_file", {"path": "src/app.py", "content": ""}))
+    assert tester._permission_error(Action("write_file", {"path": "tests/test_app.py", "content": ""})) is None
+    assert writer._permission_error(Action("write_file", {"path": "app.py", "content": ""}))
+    assert writer._permission_error(Action("write_file", {"path": "README.md", "content": ""})) is None
+
+
+def test_truncated_write_gets_specific_nudge(tmp_path):
+    from agentforge.agents import Agent
+    from agentforge.llm import ScriptedClient
+
+    board = Board()
+    t = board.create_task("t", "d")
+    th = board.open_thread(t, "x")
+    llm = ScriptedClient(['<write_file path="tests/test_a.py">\nassert 1\nassert 1\nassert 1',
+                          '<write_file path="tests/test_a.py">\ndef test_a():\n    assert 1\n</write_file><done>ok</done>'])
+    res = Agent("tester", "tester", llm, board, Workspace(tmp_path)).work("go", th)
+    assert res.finished and (tmp_path / "tests" / "test_a.py").exists()
+    assert "cut off" in llm.calls[1][-1]["content"]

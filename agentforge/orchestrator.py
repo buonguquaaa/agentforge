@@ -82,6 +82,15 @@ class Orchestrator:
         code, out = self.ws.run("python -m pytest -q -p no:cacheprovider")
         return code == 0, out
 
+    def _missing_deliverables(self, sub: Subtask, changed: set[str]) -> list[str]:
+        """Expected files from the plan that do not exist, plus role-level duties."""
+        existing = set(self.ws.files())
+        missing = [f for f in sub.files if f.replace("\\", "/").lstrip("/") not in existing]
+        if sub.role == "tester" and not any(f.startswith("tests/") or f.rsplit("/", 1)[-1].startswith("test_")
+                                            for f in changed):
+            missing.append("a test file under tests/")
+        return missing
+
     def _context(self, task: dict, plan: list[Subtask], current: Subtask) -> str:
         board = "\n".join(
             f"{s.seq}. [{s.status}] ({s.role}) {s.title}" + (" <- YOU" if s.id == current.id else "")
@@ -167,6 +176,10 @@ class Orchestrator:
             if not ok and sub.role == "tester" and changed:
                 ok, out = self._fix_loop(task_id, th, f"Tests written by the tester fail:\n{out}")
 
+            missing = self._missing_deliverables(self.board.subtask(sub.id), changed)
+            if missing:
+                ok, out = False, f"missing deliverables: {missing}\n{out}"
+
             self.board.update_subtask(sub.id, status="in_review")
             review_prompt = (
                 f"Task: {task['title']}\nSubtask by {worker.name}: {sub.title}\n{sub.detail}\n\n"
@@ -224,7 +237,13 @@ class Orchestrator:
             if not ok:
                 ok, out = self._fix_loop(task_id, th, out, self.integration_rounds)
             if ok and not self._has_tests():
-                ok, out = False, "no tests were produced"
+                self.log("  integration: no tests found -> extra tester subtask")
+                sid = self.board.add_subtask(task_id, "Write the missing test suite",
+                                             "Write pytest tests in tests/ for every public function.", "tester")
+                self.execute_subtask(task_id, self.board.subtask(sid))
+                ok, out = self._gate()
+                if ok and not self._has_tests():
+                    ok, out = False, "no tests were produced"
             all_done = all(s.status == "done" for s in self.board.subtasks(task_id))
             status = "done" if ok and all_done else ("done_with_issues" if ok else "failed")
         except Exception as exc:  # keep the board consistent on crashes
