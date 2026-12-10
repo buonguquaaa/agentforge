@@ -133,3 +133,17 @@ def test_truncated_write_gets_specific_nudge(tmp_path):
     res = Agent("tester", "tester", llm, board, Workspace(tmp_path)).work("go", th)
     assert res.finished and (tmp_path / "tests" / "test_a.py").exists()
     assert "cut off" in llm.calls[1][-1]["content"]
+
+
+def test_identical_rewrite_is_flagged(tmp_path):
+    ws = Workspace(tmp_path)
+    ws.write("a.py", "x = 1")
+    ws.changed.clear()
+    msg = ws.write("a.py", "x = 1\n")
+    assert "IDENTICAL" in msg and not ws.changed
+
+
+def test_retry_temperature_escalates():
+    from agentforge.orchestrator import Orchestrator
+    temps = [Orchestrator._retry_temperature(i) for i in (1, 2, 3, 4)]
+    assert temps[0] is None and temps[1] < temps[2] <= temps[3] <= 0.9

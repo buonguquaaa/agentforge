@@ -61,8 +61,11 @@ class Workspace:
         p = self.resolve(rel)
         p.parent.mkdir(parents=True, exist_ok=True)
         content = content.strip("\n") + "\n"
-        p.write_text(content, encoding="utf-8")
         key = p.relative_to(self.root).as_posix()
+        if p.is_file() and p.read_text(encoding="utf-8", errors="replace") == content:
+            return (f"WARNING: {key} is IDENTICAL to the previous version, nothing changed. "
+                    "If checks were failing, you must actually change the code.")
+        p.write_text(content, encoding="utf-8")
         self.changed.add(key)
         return f"wrote {key} ({len(content.splitlines())} lines)"
 

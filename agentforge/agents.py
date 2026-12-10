@@ -130,15 +130,19 @@ class Agent:
             return "denied: the writer may only write documentation files (.md/.rst/.txt)."
         return None
 
-    def work(self, prompt: str, thread_id: int) -> TurnResult:
-        """Tool loop: reply -> execute tags -> observe -> repeat."""
+    def work(self, prompt: str, thread_id: int, temperature: float | None = None) -> TurnResult:
+        """Tool loop: reply -> execute tags -> observe -> repeat.
+
+        ``temperature`` overrides the model default; the orchestrator raises it on
+        retries so a stuck model explores a different answer instead of repeating itself.
+        """
         messages = [
             {"role": "system", "content": self.system_prompt},
             {"role": "user", "content": prompt},
         ]
         self.board.post(thread_id, "orchestrator", prompt, kind="assignment", recipient=self.name)
         for step in range(1, self.max_steps + 1):
-            reply = self.llm.complete(messages)
+            reply = self.llm.complete(messages, temperature=temperature)
             messages.append({"role": "assistant", "content": reply})
             self.board.post(thread_id, self.name, reply, kind="turn")
             actions = parse_actions(reply)

@@ -32,7 +32,7 @@ class LLMError(RuntimeError):
 class LLMClient(Protocol):
     name: str
 
-    def complete(self, messages: Sequence[Message]) -> str: ...
+    def complete(self, messages: Sequence[Message], temperature: float | None = None) -> str: ...
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -63,11 +63,11 @@ class OpenAICompatClient:
         if not self.name:
             self.name = self.model
 
-    def complete(self, messages: Sequence[Message]) -> str:
+    def complete(self, messages: Sequence[Message], temperature: float | None = None) -> str:
         body = {
             "model": self.model,
             "messages": list(messages),
-            "temperature": self.temperature,
+            "temperature": self.temperature if temperature is None else temperature,
             "max_tokens": self.max_tokens,
             "stream": False,
             **self.extra,
@@ -106,7 +106,7 @@ class ScriptedClient:
     name: str = "scripted"
     calls: list[list[Message]] = field(default_factory=list)
 
-    def complete(self, messages: Sequence[Message]) -> str:
+    def complete(self, messages: Sequence[Message], temperature: float | None = None) -> str:
         self.calls.append(list(messages))
         if callable(self.script):
             return self.script(messages)

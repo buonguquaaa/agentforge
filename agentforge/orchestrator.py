@@ -82,6 +82,11 @@ class Orchestrator:
         code, out = self.ws.run("python -m pytest -q -p no:cacheprovider")
         return code == 0, out
 
+    @staticmethod
+    def _retry_temperature(attempt: int) -> float | None:
+        """First try uses the model default; each retry samples hotter (0.4, 0.7, 0.9)."""
+        return None if attempt <= 1 else min(0.9, 0.1 + 0.3 * (attempt - 1))
+
     def _missing_deliverables(self, sub: Subtask, changed: set[str]) -> list[str]:
         """Expected files from the plan that do not exist, plus role-level duties."""
         existing = set(self.ws.files())
@@ -164,7 +169,7 @@ class Orchestrator:
             prompt = self._context(task, self.board.subtasks(task_id), self.board.subtask(sub.id))
             if feedback:
                 prompt += f"\nFEEDBACK FROM PREVIOUS ATTEMPT (fix all of it):\n{feedback}\n"
-            result = worker.work(prompt, th)
+            result = worker.work(prompt, th, temperature=self._retry_temperature(attempt))
             changed = set(self.ws.changed)
             self.board.update_subtask(sub.id, status="testing",
                                       files=sorted(set(self.board.subtask(sub.id).files) | changed))
@@ -224,7 +229,7 @@ class Orchestrator:
                     spec + f"CURRENT FILES:\n{files}\n\n" + failure + f"TRIAGE: the tests are wrong.\n{reason}\n\n"
                     f"Rewrite {', '.join(tests)} so every test matches the SPECIFICATION exactly. "
                     "Delete tests for behaviour the specification does not define. Run python -m pytest -q.",
-                    thread)
+                    thread, temperature=self._retry_temperature(rnd))
             if blame in ("CODE", "BOTH") or not tests:
                 if blame == "BOTH":
                     ok, out = self._gate()
@@ -235,7 +240,7 @@ class Orchestrator:
                     spec + f"CURRENT FILES:\n{files}\n\n" + failure + f"TRIAGE: the implementation is wrong.\n{reason}\n\n"
                     f"Implementation files: {', '.join(impl) or '(none)'}. Rewrite the implementation at its exact "
                     "path so it satisfies the SPECIFICATION and the tests pass. Run python -m pytest -q.",
-                    thread)
+                    thread, temperature=self._retry_temperature(rnd))
             ok, out = self._gate()
             self.board.post(thread, "ci", f"{'PASS' if ok else 'FAIL'} (after fix round {rnd})\n{out}", kind="test")
             if ok:
