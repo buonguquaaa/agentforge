@@ -121,3 +121,11 @@ def test_stats_summary(tmp_path):
     assert st["status"] == "done" and st["subtasks_done"] == 2
     assert st["changes_requested"] == 1 and st["reviews"] == 3
     assert st["ci_runs"] >= 3 and st["tool_calls"] >= 3
+
+
+def test_reviewer_sees_full_specification(tmp_path):
+    brain, _ = make_brain(False, False)
+    orch, board, llm = build(tmp_path, brain)
+    orch.run("mathx", "SPEC-MARKER: div must raise ZeroDivisionError")
+    review_prompts = [c[-1]["content"] for c in llm.calls if "You are the Reviewer" in c[0]["content"]]
+    assert review_prompts and all("SPEC-MARKER" in p for p in review_prompts)

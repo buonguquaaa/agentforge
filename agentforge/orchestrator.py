@@ -182,7 +182,8 @@ class Orchestrator:
 
             self.board.update_subtask(sub.id, status="in_review")
             review_prompt = (
-                f"Task: {task['title']}\nSubtask by {worker.name}: {sub.title}\n{sub.detail}\n\n"
+                f"SPECIFICATION (the source of truth):\n{task['title']}\n{task['description']}\n\n"
+                f"Subtask by {worker.name}: {sub.title}\n{sub.detail}\n\n"
                 f"Author's summary: {result.summary}\n\nFILES CHANGED:\n{self._changed_contents(changed)}\n\n"
                 f"AUTOMATED CHECKS: {'PASS' if ok else 'FAIL'}\n{out[-2500:]}"
             )

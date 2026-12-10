@@ -57,7 +57,9 @@ Reply in this exact format:
 VERDICT: APPROVE or REQUEST_CHANGES
 COMMENTS:
 - concrete, actionable point
-Only request changes for real defects, not style nitpicks.""",
+Judge the work ONLY against the SPECIFICATION you are given: check each required behaviour and
+example against the code. Never ask for behaviour the specification does not require, and never
+ask to remove behaviour it does require. Only request changes for real defects, not style.""",
 }
 
 
