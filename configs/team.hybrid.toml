@@ -1,0 +1,38 @@
+# Hybrid team: strong cloud models plan and review, a free local model writes code.
+# Every endpoint is OpenAI-compatible. Put keys in environment variables.
+
+[models.local-coder]          # Ollama, free, private
+base_url = "http://localhost:11434/v1"
+model = "qwen2.5-coder:3b"
+
+[models.router]               # 9router gateway (npm i -g 9router && 9router) — one endpoint, many providers, auto-fallback
+base_url = "http://localhost:20128/v1"
+model = "cc/claude-sonnet-4-5"   # any model id shown in the 9router dashboard
+api_key_env = "NINEROUTER_API_KEY"
+
+[models.deepseek]             # https://platform.deepseek.com
+base_url = "https://api.deepseek.com/v1"
+model = "deepseek-chat"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[models.deepseek-reasoner]
+base_url = "https://api.deepseek.com/v1"
+model = "deepseek-reasoner"
+api_key_env = "DEEPSEEK_API_KEY"
+max_tokens = 4096
+
+[models.kimi]                 # https://platform.moonshot.ai
+base_url = "https://api.moonshot.ai/v1"
+model = "kimi-latest"
+api_key_env = "MOONSHOT_API_KEY"
+
+[roles]
+planner = "deepseek-reasoner"
+coder = "local-coder"
+tester = "kimi"
+writer = "local-coder"
+reviewer = "deepseek"
+
+[orchestrator]
+max_attempts = 3
+max_steps = 8

@@ -1,0 +1,28 @@
+# 100% local team on Ollama — runs on a 4 GB laptop GPU (RTX 2050).
+# ollama pull qwen2.5-coder:3b && ollama pull deepseek-r1:1.5b
+
+[models.qwen-coder]
+base_url = "http://localhost:11434/v1"
+model = "qwen2.5-coder:3b"
+temperature = 0.1
+max_tokens = 2048
+
+[models.deepseek-r1]
+base_url = "http://localhost:11434/v1"
+model = "deepseek-r1:1.5b"
+temperature = 0.3
+max_tokens = 3072
+
+[roles]
+default = "qwen-coder"
+planner = "qwen-coder"
+coder = "qwen-coder"
+tester = "qwen-coder"
+writer = "qwen-coder"
+reviewer = "qwen-coder"   # swap to "deepseek-r1" for a reasoning reviewer
+
+[orchestrator]
+max_attempts = 3
+max_steps = 6
+integration_rounds = 2
+command_timeout = 120
