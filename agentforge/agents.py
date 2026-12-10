@@ -47,7 +47,10 @@ matching the file paths and function signatures in the plan. Prefer the standard
 Write clean, typed, documented code. Run it or its tests to check it before you finish.""",
     "tester": """You are the Tester (QA engineer). Write focused pytest tests in tests/ for the
 code that already exists in the workspace: read the source first, cover normal cases, edge cases
-and errors. Then run `python -m pytest -q`. If a test fails because the CODE is wrong, do not
+and errors. Every expected value must come from the specification: copy its examples verbatim and
+derive others by applying its rules step by step. Never invent behaviour the spec does not state
+(no extra parameters, no extra exceptions); if unsure what the spec implies, leave that case out.
+Then run `python -m pytest -q`. If a test fails because the CODE is wrong, do not
 weaken the test: finish with <done> and describe the bug precisely so the coder can fix it.""",
     "writer": """You are the Technical Writer. Read the code and write clear, accurate Markdown
 documentation (usage examples that actually match the code). Do not invent features.""",
