@@ -12,7 +12,9 @@ build in a shared workspace and run real code, teammates review each other's wor
 loop back to the right person until the automated checks pass. Every message, tool call, test
 run and review is kept in a threaded, queryable audit log. It is not a 1-on-1 chatbot.
 
-![dashboard](docs/dashboard.jpg)
+![dashboard: a real run on a local 7B model](docs/dashboard-real-run.jpg)
+
+<sub>Live dashboard replaying a real run of the local `qwen2.5-coder:7b` team: the plan board, cross-reviews (Reviewer→Coder, Coder→Tester) and per-subtask threads with every prompt, tool call and CI result.</sub>
 
 ## Features
 
@@ -21,8 +23,10 @@ run and review is kept in a threaded, queryable audit log. It is not a 1-on-1 ch
 | **Task assignment in a shared workspace** | The Planner returns a JSON plan. Each subtask gets a role (`coder`, `tester`, `writer`), exact file paths and interfaces. All agents read and write one sandboxed `Workspace`, so path traversal outside it is blocked. |
 | **Threaded, persisted communication** | A SQLite `Board` holds tasks, subtasks, threads, messages and reviews. Each subtask has its own thread. Runs export to Markdown and JSON transcripts, and a live web dashboard shows them. |
 | **Agents run code, files and tools** | Agents act through `<write_file>`, `<read_file>`, `<list_files>`, `<run>` and `<done>` tags. Commands run against an allowlist (`python`, `pytest`, `node`, `ruff`) with timeouts and capped output. |
-| **Cross-review** | A review matrix: the Reviewer reviews the Coder, and the **Coder peer-reviews the Tester**. Reviewers see the changed files and the CI output and return `APPROVE` or `REQUEST_CHANGES` with actionable comments. |
-| **Test → fix → re-test until done** | A CI gate (compile + pytest) runs after every subtask. Rejected work goes back to its author with the feedback. A failing test is turned into a bug report for the Coder. A final integration gate re-runs the full suite. |
+| **Cross-review** | A review matrix: the Reviewer reviews the Coder, and the **Coder peer-reviews the Tester**. Reviewers get the full spec, the changed files and the CI output, and return `APPROVE` or `REQUEST_CHANGES` with actionable comments. |
+| **Test → fix → re-test until done** | A CI gate (compile + pytest) runs after every subtask. Rejected work goes back to its author with the feedback. A final integration gate re-runs the full suite. |
+| **Triage and dispute resolution** | When tests fail, a **Triage** agent compares each failing assertion with the spec and decides whether the CODE, the TESTS or BOTH are wrong, then routes the fix to that owner. A coder who re-submits unchanged code is **disputing** the report, so the next round goes to the tester. |
+| **Separation of duties** | Role-based write permissions: the tester may only touch `tests/`, the writer only docs. A deliverable check requires the files named in the plan to exist. A failing gate always overrides an "APPROVE". |
 | **Any model, local or cloud** | One OpenAI-compatible client covers Ollama, the 9router gateway, DeepSeek (V3/R1), Kimi (Moonshot), OpenRouter, vLLM and LM Studio. You can map **each role to a different model**. `<think>` blocks from reasoning models are stripped. |
 | **Zero runtime dependencies** | Standard library only: `urllib`, `sqlite3`, `http.server`, `tomllib`, `subprocess`. |
 
@@ -40,7 +44,9 @@ flowchart LR
     WS --> G[CI gate<br/>compileall + pytest]
     G --> R[Cross-review<br/>Reviewer→Coder, Coder→Tester]
     R -- REQUEST_CHANGES + feedback --> O
-    G -- failing tests = bug report --> C
+    G -- failing tests --> TR{Triage<br/>code or tests?}
+    TR -- CODE --> C
+    TR -- TESTS / coder disputes --> T
     R -- APPROVE --> I[Integration gate]
     I --> D([done + transcript])
     O -. every turn logged .-> B
@@ -101,7 +107,28 @@ reviewer = "deepseek"
 
 ## Real run on a laptop (RTX 2050, 4 GB VRAM)
 
-RESULTS_PLACEHOLDER
+All numbers below come from real, unedited runs. The full artifacts are in
+[`examples/runs/`](examples/runs): produced code, `board.db` (replay it with `agentforge serve`), a
+Markdown transcript of every thread, and the console log.
+
+| Run | Team | Result | Time | CI runs (failed) | Reviews (rejected) |
+|---|---|---|---|---|---|
+| [`stack-7b-done`](examples/runs/stack-7b-done) | `qwen2.5-coder:7b` for all roles | ✅ **done**, 7/7 tests pass | 166 s | 3 (0) | 2 (0) |
+| [`textkit-7b-failed`](examples/runs/textkit-7b-failed) | `qwen2.5-coder:7b` | ❌ failed, honestly reported | 1060 s | 16 (15) | 4 (3) |
+| [`textkit-3b-failed`](examples/runs/textkit-3b-failed) | `qwen2.5-coder:3b` | ❌ failed, honestly reported | 285 s | 16 (15) | 4 (3) |
+| `examples/offline_demo.py` | scripted LLM | ✅ done: a review rejection is fixed, then approved | ~1 s | 4 (0) | 3 (1) |
+
+The `textkit` spec (accent stripping, exact truncation lengths) is harder than it looks. Models
+with 3B-7B parameters kept writing tests that contradict the spec and code that forgets `.lower()`.
+The team caught every one of these failures: reviews rejected the work, triage routed it and fix
+rounds re-ran. The models still could not converge, so the run ended as `failed` with a complete
+audit trail instead of a false "done". Point the same config at a stronger model (DeepSeek, Kimi or
+any model through 9router) by editing one line of `team.toml`.
+
+Building against real local models exposed **10 distinct failure modes**: agents copying
+placeholder paths, repetition loops, testers editing source code, reviewers without the spec,
+retry loops that resubmit identical code, and more. Each one became a framework mechanism plus a
+regression test. See [docs/FIELD_NOTES.md](docs/FIELD_NOTES.md).
 
 ## Design notes
 
@@ -120,19 +147,30 @@ RESULTS_PLACEHOLDER
 > ⚠️ `<run>` executes real code in the workspace directory. The command allowlist limits *which*
 > programs start, not what Python code does, so run untrusted tasks in a container or VM.
 
+## Ecosystem notes
+
+- **[9router](https://www.npmjs.com/package/9router)** (`npm i -g 9router && 9router`) is a local OpenAI-compatible
+  gateway with multi-provider routing and fallback. Point any role at `http://localhost:20128/v1`.
+- **Ollama** serves the local models. `configs/Modelfile.*` raise the context window (16k for 3B, 8k for 7B).
+- **[OpenCode](https://opencode.ai)** is a single-agent coding TUI. It works well alongside AgentForge for hands-on work.
+- **[AirLLM](https://github.com/lyogavin/airllm)** runs 70B models layer by layer on small GPUs. It is not used as a
+  backend because it needs a large amount of disk space and runs at roughly one token per second, which is too slow
+  for an interactive multi-agent loop.
+
 ## Project layout
 
 ```
 agentforge/
   llm.py           OpenAI-compatible client (Ollama/9router/DeepSeek/Kimi) + scripted client
   store.py         SQLite board: tasks, subtasks, threads, messages, reviews, transcript export
-  tools.py         sandboxed workspace, command allowlist, tag parser
-  agents.py        role prompts, tool loop, plan/review parsers
-  orchestrator.py  dispatcher, CI gate, cross-review matrix, fix loops, integration gate
+  tools.py         sandboxed workspace, command allowlist, tag parser, identical-write detection
+  agents.py        role prompts (planner/coder/tester/writer/reviewer/triage), tool loop, permissions, parsers
+  orchestrator.py  dispatcher, CI gate, cross-review matrix, triage + dispute fix loop, integration gate
   dashboard.py     zero-dependency live web UI
-  cli.py           run / serve / transcript / ping
-configs/           team.local.toml, team.hybrid.toml
-examples/          offline demo, task specs, real run artifacts
+  cli.py           run / serve / transcript / stats / ping
+configs/           team.local.toml (3B), team.local7b.toml (7B), team.hybrid.toml (DeepSeek/Kimi/9router), Modelfiles
+examples/          offline demo, task specs, runs/ with real run artifacts
+docs/              FIELD_NOTES.md: failure modes found on real models and how each was fixed
 tests/             unit + end-to-end tests with a deterministic fake LLM
 ```
 
@@ -142,9 +180,10 @@ tests/             unit + end-to-end tests with a deterministic fake LLM
 python -m pytest -q
 ```
 
-The end-to-end tests drive the whole team with a deterministic fake LLM. They check that a
-review rejection leads to a fix, that failing tests are routed back to the Coder, that the
-cross-review matrix is respected, and that a malformed plan is retried. CI runs on Ubuntu and
+26 tests. The end-to-end tests drive the whole team with a deterministic fake LLM. They cover:
+a review rejection leading to a fix, failing tests routed through triage, wrong tests routed to
+the tester, the coder-dispute protocol, the cross-review matrix, malformed-plan retries and role
+permissions. CI runs on Ubuntu and
 Windows with Python 3.11 and 3.13.
 
 ## License
