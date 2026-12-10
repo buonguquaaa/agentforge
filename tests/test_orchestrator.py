@@ -18,9 +18,9 @@ TESTS = ('<write_file path="tests/test_mathx.py">\nimport pytest\nfrom mathx imp
 
 def role_of(messages):
     sys = messages[0]["content"]
-    for role in ("Planner", "Coder", "Tester", "Reviewer", "Writer"):
+    for role in ("Planner", "Coder", "Tester", "Reviewer", "Writer", "Triage lead"):
         if f"You are the {role}" in sys:
-            return role.lower()
+            return role.split()[0].lower()
     raise AssertionError(sys[:80])
 
 
@@ -32,6 +32,9 @@ def make_brain(review_first_rejects: bool, coder_ships_bug_to_tester: bool):
         last = messages[-1]["content"]
         if role == "planner":
             return PLAN
+        if role == "triage":
+            state["triage"] = state.get("triage", 0) + 1
+            return "BLAME: CODE\nREASON:\n- add() must return a + b"
         if role == "reviewer":
             state["reviews"] += 1
             if review_first_rejects and state["reviews"] == 1:
@@ -85,6 +88,7 @@ def test_failing_tests_route_back_to_coder(tmp_path):
     # caught it and the fix loop sent it back to the coder.
     assert res.status == "done", res.test_output
     assert state["coder_calls"] >= 2
+    assert state["triage"] >= 1  # the failure was triaged before routing
     msgs = [m for t in board.threads(res.task_id) for m in board.messages(t["id"]) if m["kind"] == "test"]
     assert any(m["content"].startswith("FAIL") for m in msgs)
     assert msgs[-1]["content"].startswith("PASS")
@@ -129,3 +133,32 @@ def test_reviewer_sees_full_specification(tmp_path):
     orch.run("mathx", "SPEC-MARKER: div must raise ZeroDivisionError")
     review_prompts = [c[-1]["content"] for c in llm.calls if "You are the Reviewer" in c[0]["content"]]
     assert review_prompts and all("SPEC-MARKER" in p for p in review_prompts)
+
+
+def test_triage_routes_wrong_tests_to_tester(tmp_path):
+    """Correct code + a test that contradicts the spec -> triage blames TESTS -> tester fixes it."""
+    good = FIXED.replace('<run>python -c "import mathx; print(mathx.add(2, 3))"</run>', "<done>ok</done>")
+    bad_tests = TESTS.replace("add(2, 3) == 5", "add(2, 3) == 6")
+    state = {"tester": 0, "triage": 0}
+
+    def brain(messages):
+        role, last = role_of(messages), messages[-1]["content"]
+        if role == "planner":
+            return PLAN
+        if role == "triage":
+            state["triage"] += 1
+            return "BLAME: TESTS\nREASON:\n- test_add expects 6 but 2 + 3 is 5"
+        if role == "reviewer":
+            return "VERDICT: APPROVE\nCOMMENTS:\n- ok"
+        if last.startswith("Observations"):
+            return "<done>done</done>"
+        if role == "coder":
+            return good
+        state["tester"] += 1
+        return bad_tests if state["tester"] == 1 else TESTS
+
+    orch, board, _ = build(tmp_path, brain)
+    res = orch.run("mathx", "add(a, b) returns the sum")
+    assert res.status == "done", res.test_output
+    assert state["triage"] == 1 and state["tester"] == 2
+    assert "a + b" in (orch.ws.root / "mathx.py").read_text()

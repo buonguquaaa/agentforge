@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from .agents import Agent, parse_plan, parse_review
+from .agents import Agent, parse_blame, parse_plan, parse_review
 from .llm import LLMClient
 from .store import Board, Subtask
 from .tools import Workspace
@@ -203,26 +203,39 @@ class Orchestrator:
         return False
 
     def _fix_loop(self, task_id: int, thread: int, problem: str, rounds: int | None = None) -> tuple[bool, str]:
-        """Route a failure to the coder until the gate passes (bounded)."""
-        coder = self.agents["coder"]
+        """Triage each failure (code bug or wrong test?) and route it to the right owner, bounded."""
         task = self.board.task(task_id)
+        spec = f"SPECIFICATION:\n{task['title']}\n{task['description']}\n\n"
         ok, out = False, problem
         for rnd in range(1, (rounds or self.max_attempts) + 1):
-            self.log(f"    fix round {rnd} -> coder")
             py = [f for f in self.ws.files() if f.endswith(".py")]
             tests = [f for f in py if f.startswith("tests/") or f.rsplit("/", 1)[-1].startswith("test_")]
             impl = [f for f in py if f not in tests]
-            files = "\n\n".join(f"--- {f} ---\n{self.ws.read(f)}" for f in py)
-            prompt = (
-                f"TEAM TASK: {task['title']}\n{task['description']}\n\nCURRENT FILES:\n{files[:12000]}\n\n"
-                f"BUG REPORT:\n{out[-3000:]}\n\n"
-                f"Implementation files: {', '.join(impl) or '(none)'}. Test files: {', '.join(tests) or '(none)'}.\n"
-                "Fix the implementation so it matches the TEAM TASK specification and the tests pass: rewrite "
-                "the implementation file at its exact path above. If a test contradicts the specification "
-                "(e.g. calls a parameter the spec does not define), fix or delete that test instead. "
-                "Run python -m pytest -q to confirm."
-            )
-            coder.work(prompt, thread)
+            files = "\n\n".join(f"--- {f} ---\n{self.ws.read(f)}" for f in py)[:12000]
+            failure = f"FAILING CHECKS:\n{out[-3000:]}\n\n"
+
+            blame, reason = parse_blame(self.agents["reviewer"].ask(
+                spec + f"FILES:\n{files}\n\n" + failure, thread, as_role="triage"))
+            self.board.post(thread, "orchestrator", f"triage round {rnd}: {blame}\n{reason}", kind="decision")
+            self.log(f"    fix round {rnd}: triage says {blame}")
+
+            if blame in ("TESTS", "BOTH") and tests:
+                self.agents["tester"].work(
+                    spec + f"CURRENT FILES:\n{files}\n\n" + failure + f"TRIAGE: the tests are wrong.\n{reason}\n\n"
+                    f"Rewrite {', '.join(tests)} so every test matches the SPECIFICATION exactly. "
+                    "Delete tests for behaviour the specification does not define. Run python -m pytest -q.",
+                    thread)
+            if blame in ("CODE", "BOTH") or not tests:
+                if blame == "BOTH":
+                    ok, out = self._gate()
+                    if ok:
+                        break
+                    failure = f"FAILING CHECKS:\n{out[-3000:]}\n\n"
+                self.agents["coder"].work(
+                    spec + f"CURRENT FILES:\n{files}\n\n" + failure + f"TRIAGE: the implementation is wrong.\n{reason}\n\n"
+                    f"Implementation files: {', '.join(impl) or '(none)'}. Rewrite the implementation at its exact "
+                    "path so it satisfies the SPECIFICATION and the tests pass. Run python -m pytest -q.",
+                    thread)
             ok, out = self._gate()
             self.board.post(thread, "ci", f"{'PASS' if ok else 'FAIL'} (after fix round {rnd})\n{out}", kind="test")
             if ok:

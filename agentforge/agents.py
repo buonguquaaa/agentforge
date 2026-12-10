@@ -60,6 +60,15 @@ COMMENTS:
 Judge the work ONLY against the SPECIFICATION you are given: check each required behaviour and
 example against the code. Never ask for behaviour the specification does not require, and never
 ask to remove behaviour it does require. Only request changes for real defects, not style.""",
+    "triage": """You are the Triage lead. Tests are failing and you must decide WHO fixes it.
+Compare every failing assertion with the SPECIFICATION, which is the only source of truth:
+- the implementation violates the specification -> CODE
+- the test expects something the specification does not say (or contradicts it) -> TESTS
+- both -> BOTH
+Reply in this exact format:
+BLAME: CODE or TESTS or BOTH
+REASON:
+- failing test name: what the spec actually requires, and which side is wrong""",
 }
 
 
@@ -212,6 +221,17 @@ def merge_plan(plan: list[dict]) -> list[dict]:
         else:
             merged.append(dict(item))
     return merged
+
+
+_BLAME_RE = re.compile(r"BLAME\s*[:\-]?\s*\**\s*(CODE|TESTS?|BOTH)", re.IGNORECASE)
+
+
+def parse_blame(text: str) -> tuple[str, str]:
+    m = _BLAME_RE.search(text)
+    blame = m.group(1).upper() if m else "CODE"
+    blame = "TESTS" if blame == "TEST" else blame
+    reason = text.split("REASON:", 1)[1].strip() if "REASON:" in text else text.strip()
+    return blame, reason
 
 
 _VERDICT_RE = re.compile(r"VERDICT\s*[:\-]?\s*\**\s*(APPROVE|REQUEST[_ ]CHANGES)", re.IGNORECASE)
