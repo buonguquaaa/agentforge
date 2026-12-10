@@ -212,6 +212,7 @@ class Orchestrator:
         task = self.board.task(task_id)
         spec = f"SPECIFICATION:\n{task['title']}\n{task['description']}\n\n"
         ok, out = False, problem
+        disputed = False
         for rnd in range(1, (rounds or self.max_attempts) + 1):
             py = [f for f in self.ws.files() if f.endswith(".py")]
             tests = [f for f in py if f.startswith("tests/") or f.rsplit("/", 1)[-1].startswith("test_")]
@@ -219,8 +220,14 @@ class Orchestrator:
             files = "\n\n".join(f"--- {f} ---\n{self.ws.read(f)}" for f in py)[:12000]
             failure = f"FAILING CHECKS:\n{out[-3000:]}\n\n"
 
-            blame, reason = parse_blame(self.agents["reviewer"].ask(
-                spec + f"FILES:\n{files}\n\n" + failure, thread, as_role="triage"))
+            if disputed and tests:
+                blame = "TESTS"
+                reason = ("The coder disputes the bug report: it re-submitted the implementation unchanged, "
+                          "so the failing tests are likely wrong about the specification.")
+            else:
+                blame, reason = parse_blame(self.agents["reviewer"].ask(
+                    spec + f"FILES:\n{files}\n\n" + failure, thread, as_role="triage"))
+            disputed = False
             self.board.post(thread, "orchestrator", f"triage round {rnd}: {blame}\n{reason}", kind="decision")
             self.log(f"    fix round {rnd}: triage says {blame}")
 
@@ -236,11 +243,16 @@ class Orchestrator:
                     if ok:
                         break
                     failure = f"FAILING CHECKS:\n{out[-3000:]}\n\n"
+                self.ws.changed.clear()
                 self.agents["coder"].work(
                     spec + f"CURRENT FILES:\n{files}\n\n" + failure + f"TRIAGE: the implementation is wrong.\n{reason}\n\n"
                     f"Implementation files: {', '.join(impl) or '(none)'}. Rewrite the implementation at its exact "
                     "path so it satisfies the SPECIFICATION and the tests pass. Run python -m pytest -q.",
                     thread, temperature=self._retry_temperature(rnd))
+                disputed = not any(f in impl for f in self.ws.changed)
+                if disputed:
+                    self.board.post(thread, "coder", "No change to the implementation: I believe the code "
+                                    "matches the specification and the tests are wrong.", kind="dispute")
             ok, out = self._gate()
             self.board.post(thread, "ci", f"{'PASS' if ok else 'FAIL'} (after fix round {rnd})\n{out}", kind="test")
             if ok:

@@ -162,3 +162,32 @@ def test_triage_routes_wrong_tests_to_tester(tmp_path):
     assert res.status == "done", res.test_output
     assert state["triage"] == 1 and state["tester"] == 2
     assert "a + b" in (orch.ws.root / "mathx.py").read_text()
+
+
+def test_coder_dispute_reroutes_to_tester(tmp_path):
+    """Triage wrongly blames CODE; the coder re-submits unchanged code -> next round goes to the tester."""
+    good = FIXED.replace('<run>python -c "import mathx; print(mathx.add(2, 3))"</run>', "<done>ok</done>")
+    bad_tests = TESTS.replace("add(2, 3) == 5", "add(2, 3) == 6")
+    state = {"tester": 0, "triage": 0}
+
+    def brain(messages):
+        role, last = role_of(messages), messages[-1]["content"]
+        if role == "planner":
+            return PLAN
+        if role == "triage":
+            state["triage"] += 1
+            return "BLAME: CODE\nREASON:\n- (wrong) add is broken"
+        if role == "reviewer":
+            return "VERDICT: APPROVE\nCOMMENTS:\n- ok"
+        if last.startswith("Observations"):
+            return "<done>done</done>"
+        if role == "coder":
+            return good
+        state["tester"] += 1
+        return bad_tests if state["tester"] == 1 else TESTS
+
+    orch, board, _ = build(tmp_path, brain)
+    res = orch.run("mathx", "add(a, b) returns the sum")
+    assert res.status == "done", res.test_output
+    disputes = [m for t in board.threads(res.task_id) for m in board.messages(t["id"]) if m["kind"] == "dispute"]
+    assert disputes and state["tester"] == 2
